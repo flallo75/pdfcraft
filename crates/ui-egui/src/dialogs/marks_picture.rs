@@ -53,9 +53,9 @@ impl Picture {
 
 /// The file (by identity) and page (0-based) a picture is rendered for.
 #[derive(Clone)]
-pub(super) struct FileKey {
-    pub(super) bytes: Arc<Vec<u8>>,
-    pub(super) page: usize,
+pub(crate) struct FileKey {
+    pub(crate) bytes: Arc<Vec<u8>>,
+    pub(crate) page: usize,
 }
 
 impl PartialEq for FileKey {

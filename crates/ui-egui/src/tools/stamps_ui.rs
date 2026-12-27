@@ -2,26 +2,29 @@
 //! user's stamp library under a category and a name, then placed like any stamp. Also the Stamp
 //! tool itself, which places a built-in or a custom stamp with one click.
 
-use std::borrow::Cow;
 use std::sync::Arc;
 
-use craft::behavior::{CancelReason, Cursor, CursorIcon, DisplayOrder, ItemSource, Selection, SelectionChange};
+use craft::behavior::{CancelReason, Cursor, CursorIcon, Selection, SelectionChange, keyed};
 use craft::host::{PickRequest, Picked};
 use craft::ui::canvas::{CanvasTool, ToolAction, ToolContext, ToolPath, ToolPointer};
 use craft::ui::contract::{Bind, CollectionEvent, Entry, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _};
 use craft::ui::dialog::DialogId;
-use craft::ui::list::{List, ListRow};
+use craft::ui::list::ThumbAspect;
 use craft::ui::menu::Menu;
 use craft::ui::patterns::form_dialogs::{DialogFields, HostedParamDialog, Param, ParamDialog, ParamKind};
 use craft::ui::pickers::ComboBox;
 use craft::ui::primitives::Draw;
+use craft::ui::primitives::textures::{LoadFailure, LoadedPicture, Revision, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails};
 use craft::ui::sections::Section;
+use craft::ui::style::DataColor;
 use craft::ui::text::TextField;
+use craft::ui::tile_grid::{ColumnRule, Tile, TileGrid, TileGroup};
 use egui::Pos2;
 use pdfcraft_engine::{Edit, MarkFile, NewAnnotation, Shape, StampGroup, StampKind, Style};
 use serde::{Deserialize, Serialize};
 
 use crate::comments::PageMap;
+use crate::dialogs::marks_picture::FileKey;
 
 use crate::{PdfCraftApp, QuickTool};
 
@@ -250,7 +253,7 @@ fn fields_ok(fields: &DialogFields) -> bool {
     filled(CATEGORY) && filled(NAME) && (!fields.bool(DYNAMIC).unwrap_or(false) || filled(LINE))
 }
 
-/// A row of the palette's list: a category heading or a stamp.
+/// A key of the palette's gallery: a category heading or a stamp.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum PaletteKey {
     /// The category at this position of the sorted categories.
@@ -259,59 +262,68 @@ enum PaletteKey {
     Stamp(usize),
 }
 
-/// The palette's rows: each category's heading followed by its stamps.
-struct PaletteRows {
-    rows: Vec<(PaletteKey, String)>,
+/// The palette's tiles in display order, and a heading over each category's run of them.
+fn palette_tiles(stamps: &[CustomStamp]) -> (Vec<PaletteKey>, Vec<TileGroup<PaletteKey>>) {
+    let (mut tiles, mut groups) = (Vec::new(), Vec::new());
+    for (c, category) in categories(stamps).into_iter().enumerate() {
+        let start = tiles.len();
+        tiles.extend(stamps.iter().enumerate().filter(|(_, s)| s.category == category).map(|(i, _)| PaletteKey::Stamp(i)));
+        groups.push(TileGroup::new(PaletteKey::Heading(c), start, tiles.len() - start, category));
+    }
+    (tiles, groups)
 }
 
-impl PaletteRows {
-    fn of(stamps: &[CustomStamp]) -> Self {
-        let mut rows = Vec::new();
-        for (c, category) in categories(stamps).into_iter().enumerate() {
-            rows.push((PaletteKey::Heading(c), category.clone()));
-            rows.extend(stamps.iter().enumerate().filter(|(_, s)| s.category == category).map(|(i, s)| (PaletteKey::Stamp(i), s.name.clone())));
-        }
-        Self { rows }
+/// The pictures of the palette's stamps, each rendered as placing it brings it in
+/// ([`pdfcraft_engine::mark_picture`]). A key holds the stamp's file, so its picture never changes.
+struct StampThumbs;
+
+impl ThumbSource<FileKey> for StampThumbs {
+    fn revision(&self, _: &FileKey, _: &ThumbRequest) -> Revision {
+        Revision::default()
+    }
+
+    fn render(&self, key: &FileKey, request: &ThumbRequest) -> ThumbRender {
+        let (file, side) = (MarkFile { name: String::new(), bytes: key.bytes.clone(), page: key.page }, request.side);
+        ThumbRender::Later(Box::new(move |cancel| {
+            if cancel.is_cancelled() {
+                return Err(LoadFailure::Missing);
+            }
+            let picture = pdfcraft_engine::mark_picture(&file, side).map_err(LoadFailure::Message)?;
+            let size = [picture.width as usize, picture.height as usize];
+            Ok(LoadedPicture::Image(crate::canvas::texture_image(size, picture.rgba)))
+        }))
     }
 }
-
-impl DisplayOrder<PaletteKey> for PaletteRows {
-    fn len(&self) -> usize {
-        self.rows.len()
-    }
-
-    fn key(&self, at: usize) -> PaletteKey {
-        self.rows.get(at).map_or(PaletteKey::Heading(usize::MAX), |(key, _)| *key)
-    }
-
-    fn is_section(&self, at: usize) -> bool {
-        matches!(self.rows.get(at), Some((PaletteKey::Heading(_), _)))
-    }
-
-    fn text(&self, at: usize) -> Option<Cow<'_, str>> {
-        self.rows.get(at).map(|(_, name)| Cow::Borrowed(name.as_str()))
-    }
-}
-
-impl ItemSource<PaletteKey> for PaletteRows {}
 
 /// The Custom stamps section of the stamps palette.
 pub(crate) fn palette_section(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
-    let rows = PaletteRows::of(&app.custom_stamps);
+    let (tiles, groups) = palette_tiles(&app.custom_stamps);
+    let source = keyed(&tiles, |key: &PaletteKey| *key);
+    let thumbs = Thumbnails::<FileKey>::in_context(ui.ctx(), "custom-stamps", ThumbnailOptions::new());
     let mut selection = match app.quick_tool {
         QuickTool::CustomStamp(i) => Selection::single(PaletteKey::Stamp(i)),
         _ => Selection::default(),
     };
     let (mut choose, mut remove) = (None, None);
+    let stamps = &app.custom_stamps;
     Section::fixed(tl!("Custom")).id_salt("custom-stamps").show(ui, |ui, _| {
-        let out = List::new(tl!("Custom stamps")).natural_height(true).select(SelectMode::Single).selection(Bind::bound(&mut selection)).show_items(
-            ui,
-            &rows,
-            &mut |key, item| match key {
-                PaletteKey::Heading(_) => ListRow::new(rows.text(item.at).unwrap_or_default().into_owned()).section_heading().state(item.row.clone()),
-                PaletteKey::Stamp(_) => ListRow::new(rows.text(item.at).unwrap_or_default().into_owned()).state(item.row.clone()),
-            },
-        );
+        let out = TileGrid::<PaletteKey>::new(tl!("Custom stamps"))
+            .natural_height(true)
+            .column_rule(ColumnRule::Exactly(2))
+            .aspect(1.5)
+            .select(SelectMode::Single)
+            .selection(Bind::bound(&mut selection))
+            .groups(&groups)
+            .show_items(ui, &source, &mut |key, _| {
+                let PaletteKey::Stamp(i) = *key else { return Tile::new(String::new()) };
+                let Some(stamp) = stamps.get(i) else { return Tile::new(String::new()) };
+                let (thumbs, picture) = (&thumbs, FileKey { bytes: stamp.data.clone(), page: stamp.page });
+                Tile::new(stamp.name.clone()).thumb(ThumbAspect::new(3, 2), move |cx, rect| {
+                    // White paper in either theme, as the page the stamp goes on.
+                    thumbs.paint_cell(cx, rect, &StampThumbs, &picture, Some(DataColor::new(egui::Color32::WHITE)));
+                })
+            })
+            .response;
         for event in out.events {
             match event {
                 CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } => {
@@ -340,6 +352,8 @@ pub(crate) fn palette_section(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     }
     if let Some(i) = remove.filter(|i| *i < app.custom_stamps.len()) {
         app.custom_stamps.remove(i);
+        let stamps = &app.custom_stamps;
+        thumbs.retain(ui.ctx(), |key| stamps.iter().any(|s| Arc::ptr_eq(&s.data, &key.bytes)));
         app.quick_tool = QuickTool::Select;
     }
     if craft::ui::buttons::Button::new(tl!("Create custom stamp…")).tooltip(tl!("From a PDF page or an image")).show(ui).clicked() {

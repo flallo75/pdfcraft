@@ -392,3 +392,74 @@ fn custom_stamp_creation_refuses_restricted_pdfs_but_keeps_unrestricted_pdfs_and
     add(&mut h, "image.png", png);
     assert_eq!(h.state().custom_stamps.len(), 2, "an image still reaches the library");
 }
+
+/// The palette shows each saved stamp's own picture, on white where the picture is transparent, and a stamp that takes
+/// a deleted one's place in the library keeps its own.
+#[test]
+fn the_palette_shows_each_custom_stamps_picture() {
+    let _gpu = crate::gpu();
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 1600.0)).build_eframe(|cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = crate::control::new_app();
+        app.set_option(&cc.egui_ctx, "language", "en").unwrap();
+        app.open_bytes(&cc.egui_ctx, "form.pdf", None, include_bytes!("../data/form.pdf").to_vec()).unwrap();
+        app
+    });
+    h.run_steps(4);
+    assert!(h.execute("comment.stamp"));
+    h.run_steps(2);
+    // The start half in `color`, the end half transparent.
+    let mut add = |name: &str, color: [u8; 3]| {
+        let mut png = Vec::new();
+        let [r, g, b] = color;
+        image::RgbaImage::from_fn(60, 40, |x, _| image::Rgba(if x < 30 { [r, g, b, 255] } else { [0, 0, 0, 0] }))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let ctx = h.ctx.clone();
+        h.state_mut().start_custom_stamp(&ctx, format!("{name}.png"), png);
+        h.run_steps(2);
+        h.get_by_label("OK").click();
+        h.run_steps(2);
+    };
+    let (red, blue) = ([220, 20, 20], [20, 20, 220]);
+    add("first", red);
+    add("second", blue);
+    // The pixels of `name`'s tile that have the colour.
+    let count = |h: &mut Harness<'static, pdfcraft_ui_egui::PdfCraftApp>, name: &str, color: [u8; 3]| {
+        let tile = h.get_by_label(name).rect();
+        let shot = h.render().unwrap();
+        let inside = |x: u32, y: u32| tile.contains(egui::pos2(x as f32, y as f32));
+        shot.enumerate_pixels().filter(|(x, y, p)| inside(*x, *y) && p.0[..3].iter().zip(color).all(|(a, b)| a.abs_diff(b) < 8)).count()
+    };
+    let shown = crate::support::step_until(&mut h, |h| {
+        h.run_steps(1);
+        count(h, "first", red) > 0 && count(h, "second", blue) > 0
+    });
+    assert!(shown, "each tile shows its stamp's colour");
+    assert_eq!(count(&mut h, "second", red), 0, "a tile shows only its own stamp");
+    let (ink, paper) = (count(&mut h, "first", red), count(&mut h, "first", [255; 3]));
+    assert!(paper * 2 > ink, "the transparent half shows white paper: {paper} white, {ink} red");
+    h.get_by_label("first").click_secondary();
+    h.run_steps(2);
+    h.get_by_label("Delete stamp").click();
+    h.run_steps(3);
+    assert_eq!(h.state().custom_stamps.len(), 1);
+    assert!(count(&mut h, "second", blue) > 0, "the stamp that moved up in the library keeps its picture");
+    if let Ok(path) = std::env::var("PDFCRAFT_STAMPS_SHOT") {
+        let mut png = Vec::new();
+        image::RgbaImage::from_fn(300, 60, |x, y| image::Rgba(if (x / 20 + y / 20) % 2 == 0 { [20, 140, 60, 255] } else { [0, 0, 0, 0] }))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let ctx = h.ctx.clone();
+        h.state_mut().start_custom_stamp(&ctx, "wide banner.png".into(), png);
+        h.run_steps(2);
+        h.get_by_label("OK").click();
+        h.run_steps(2);
+        h.get_by_label("wide banner").scroll_to_me();
+        for _ in 0..40 {
+            h.run_steps(1);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        h.render().unwrap().save(path).unwrap();
+    }
+}
