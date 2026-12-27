@@ -3,7 +3,7 @@
 //! [`impose`] turns the pages to print into a print-ready PDF of *sheets*, laid out the way
 //! Acrobat's Print dialog describes them:
 //! - **Size**: one page per sheet, Fit, Actual size, Shrink oversized pages or a custom scale,
-//!   centred;
+//!   centred, on one paper or each page on the paper of its own size;
 //! - **Multiple**: pages per sheet in a grid (2, 4, 6, 9, 16 or custom), four page orders,
 //!   optional page borders and auto-rotation;
 //! - **Booklet**: saddle-stitched spreads (both sides, front or back only; left or right
@@ -20,6 +20,7 @@
 use pdfcraft_content::Matrix;
 use pdfcraft_cos::{DecodeBudget, Dict, Document, ObjRef, Object, SaveOptions, Stream, write_full};
 
+mod by_paper;
 pub mod colour;
 mod font_names;
 pub mod range;
@@ -34,6 +35,7 @@ mod imposition;
 mod settings;
 mod sheets;
 
+pub use by_paper::{MAX_JOBS, PaperJob, SendJob, pages_without_paper, paper_for_page, paper_jobs, send_paper_jobs};
 pub use error::{PrintError, WORDINGS, Words, in_english};
 #[cfg(test)]
 use imposition::{PAGES_LISTED, appearance, appearance_matrix, decoded_contents, page_form, prints};

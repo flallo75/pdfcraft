@@ -60,6 +60,7 @@ pub struct Print {
     pub print_paper: Option<String>,
     pub print_paper_size: Option<[f64; 2]>,
     pub print_paper_overridden: Option<bool>,
+    pub paper_by_page: Option<bool>,
     /// JSON text: each printer's setup.
     pub print_printers: Option<String>,
     pub duplex: Option<String>,
@@ -670,6 +671,7 @@ pub fn import_json(text: &str) -> (PdfCraftSettings, Vec<SectionError>) {
             print_paper: r.string("print_paper"),
             print_paper_size: r.typed("print_paper_size"),
             print_paper_overridden: r.bool("print_paper_overridden"),
+            paper_by_page: r.bool("paper_by_page"),
             print_printers: r.text("print_printers"),
             duplex: r.string("duplex"),
             grayscale: r.bool("grayscale"),

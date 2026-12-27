@@ -2288,3 +2288,43 @@ fn each_printer_keeps_whether_it_prints_the_pages_reversed() {
     r.settle();
     assert_eq!(reversed(&r), (to("Stacker"), true));
 }
+
+/// Each page on the paper of its own size: the printer gets a job for each paper, only from the
+/// papers it lists, and the choice is kept across a restart.
+#[test]
+fn a_mixed_document_prints_each_page_on_its_own_paper() {
+    let (a4, a3) = ((595.28, 841.89), (841.89, 1190.55));
+    let mut session = pdfcraft_engine::Session::new();
+    let blank = session.create_blank(a4.0, a4.1, 1).unwrap();
+    let id = session.open("mixed.pdf", None, blank, None).unwrap();
+    for (at, (width, height)) in [(1, a3), (2, (300.0, 400.0))] {
+        session.apply(id, pdfcraft_engine::Edit::InsertBlankPage { at, width, height }).unwrap();
+    }
+    let bytes = session.get(id).unwrap().bytes.to_vec();
+    let mut h = rig_on(ScriptedFiles::new(), move |app| {
+        app.open_bytes(&egui::Context::default(), "mixed.pdf", None, bytes).unwrap();
+    });
+    let jobs = record_spooler(&mut h);
+    list_printers(&mut h, &["Office"]);
+    // After `list_printers`, which sets sources that report no papers.
+    h.state_mut().printer_papers_source = Some(Arc::new(move |_| vec![("A4".to_string(), a4), ("A3".to_string(), a3)]));
+    h.state_mut().default_paper_source = Some(Arc::new(move |_| Some(("A4".to_string(), a4))));
+    h.open();
+    h.settle();
+    h.pick(Some("Office"));
+    h.settle();
+    assert!(!h.state().print_draft.paper_by_page, "one paper unless asked");
+    h.get_by_role_and_label(Role::CheckBox, "Match paper to each page's size").click();
+    h.run_steps(3);
+    assert!(h.state().print_draft.paper_by_page);
+    h.get_by_label("Pages with no paper of their size: 1. They print on A4.");
+    h.ok();
+    h.run_print();
+    let media: Vec<_> =
+        jobs.lock().unwrap().iter().map(|j| j.options.iter().filter(|(k, _)| k == "media").map(|(_, v)| v.clone()).collect::<Vec<_>>()).collect();
+    assert_eq!(media, [["A4"], ["A3"], ["A4"]], "page 3 has no paper of its size and prints on the chosen one");
+
+    let saved = h.state().settings_snapshot();
+    let again = harness_restarted(saved);
+    assert!(again.state().print_draft.paper_by_page);
+}

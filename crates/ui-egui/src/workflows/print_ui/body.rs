@@ -157,9 +157,9 @@ fn handling_tabs(d: &PrintDraft) -> Param {
 }
 
 /// The dialog's sections for this draft. `has_area` offers the selected area; `no_printers` says the spooler listed
-/// none.
-pub(super) fn build(d: &PrintDraft, sizes: &[(f64, f64)], units: Unit, has_area: bool, no_printers: bool) -> Vec<PrintSection> {
-    let mut sections = vec![paper_section(d, sizes, units, no_printers)];
+/// none, and `unmatched` is how many pages have no paper of their own size.
+pub(super) fn build(d: &PrintDraft, sizes: &[(f64, f64)], units: Unit, has_area: bool, no_printers: bool, unmatched: usize) -> Vec<PrintSection> {
+    let mut sections = vec![paper_section(d, sizes, units, no_printers, unmatched)];
     if d.show_driver_options
         && let Some(section) = driver_section(d)
     {
@@ -185,7 +185,7 @@ fn content_row(d: &PrintDraft) -> Param {
     choice("content", lbl(tl!("Comments & Forms")), opts, id_of(&CONTENT, d.content))
 }
 
-fn paper_section(d: &PrintDraft, sizes: &[(f64, f64)], units: Unit, no_printers: bool) -> PrintSection {
+fn paper_section(d: &PrintDraft, sizes: &[(f64, f64)], units: Unit, no_printers: bool, unmatched: usize) -> PrintSection {
     let detecting = d.papers_loading();
     // Each paper is keyed by its name, which no two papers share: a list that changes under the
     // dialog (a printer's own sizes arriving) leaves a pick on the paper it named.
@@ -221,6 +221,25 @@ fn paper_section(d: &PrintDraft, sizes: &[(f64, f64)], units: Unit, no_printers:
         buttons.push(("paper.match", lbl(tl!("Match page at 100%")), d.matching_paper(source).is_some(), None));
     }
     let mut params = vec![paper, button_row("paper_actions", Label::default(), buttons)];
+    // A selected area is part of a page, whose size says nothing about its paper.
+    if d.which != Which::Area {
+        params.push(
+            check("paper_by_page", lbl(tl!("Match paper to each page's size")), d.paper_by_page)
+                .tooltip(lbl(tl!(
+                    "Prints each page on the printer's paper of the same size, so a document with several page sizes comes out on several papers. A page of any other size prints on the paper chosen above."
+                )))
+                .visible_when("handling", "size"),
+        );
+    }
+    if unmatched > 0 {
+        params.push(note(
+            "note.paper_by_page",
+            crate::i18n::fmt(
+                tl!("Pages with no paper of their size: {n}. They print on {paper}."),
+                &[("n", &unmatched.to_string()), ("paper", tl!(d.paper_name().as_str()))],
+            ),
+        ));
+    }
 
     let sides = (0.0, crate::print_paper::MAX_SIDE * units.per_point());
     let kind = unit_kind(units);
@@ -477,6 +496,7 @@ pub(super) fn fields_from_draft(d: &PrintDraft) -> DialogFields {
     f.set("black_only", d.black_only);
     f.set("dpi", (d.dpi.round() as u32).to_string());
     f.set("paper", d.paper_name());
+    f.set("paper_by_page", d.paper_by_page);
     f.set("custom_open", d.custom_new.is_some());
     if let Some((name, width, height)) = &d.custom_new {
         let typed = |s: &str| s.trim().parse::<f64>().unwrap_or(0.0);
@@ -546,6 +566,11 @@ pub(super) fn draft_from_fields(d: &mut PrintDraft, f: &DialogFields, edited: &[
             d.handling = Handling::Label;
             d.sheet = 0;
         }
+    }
+    if on("paper_by_page")
+        && let Some(v) = f.bool("paper_by_page")
+    {
+        d.paper_by_page = v;
     }
     if on("custom_scale")
         && let Some(v) = num("custom_scale")

@@ -410,6 +410,18 @@ impl Automation {
             }
         });
         let (paper, media) = resolve_paper(a.opt_str("paper")?, resolved_printer.as_deref())?;
+        // Each page on the paper of its own size: the printer's own papers when it lists them, so
+        // no page is sent to one it lacks.
+        let by_page = a.opt_bool("paper_by_page")?.unwrap_or(false);
+        if by_page && (!matches!(layout, Layout::Size(_)) || a.get("area").is_some()) {
+            return Err(bad("paper_by_page prints one whole page a sheet: use layout fit, actual, shrink or custom, without area"));
+        }
+        let printer_papers = if by_page { resolved_printer.as_deref().map(spool::printer_papers).unwrap_or_default() } else { Vec::new() };
+        let page_papers: Vec<(f64, f64)> = match (by_page, printer_papers.is_empty()) {
+            (false, _) => Vec::new(),
+            (true, true) => PAPERS.iter().map(|(_, size)| *size).collect(),
+            (true, false) => printer_papers.iter().map(|(_, size)| *size).collect(),
+        };
         // Print as image (Acrobat's Advanced Print Setup): pictures at `dpi`, grey when
         // `grayscale` is also asked for.
         // App-managed colour converts those pictures into the printer's profile, and black_only
@@ -460,7 +472,7 @@ impl Automation {
         if marks.is_some() && area.is_some() {
             return Err(bad("area prints part of a page, without printer marks: leave out one or the other"));
         }
-        let settings = print::Settings { pages, paper, orientation, layout, content, raster, crops: Vec::new(), area };
+        let settings = print::Settings { pages, paper, page_papers, orientation, layout, content, raster, crops: Vec::new(), area };
         let allows = self.doc(a)?.allows_printing();
         let laid_out = self.printed_sheets(id, &sizes, &settings, marks.as_ref().filter(|_| allows))?;
         let sheets = laid_out.len();
@@ -477,7 +489,8 @@ impl Automation {
                     duplex,
                     media.as_deref(),
                     settings.raster.as_ref(),
-                    &laid_out,
+                    // On several papers each part of the print says how its own sheets run.
+                    if by_page { &[] } else { &laid_out },
                 )?)
             }
             _ => return Err(bad("pass either path (save the print-ready PDF) or printer (a name from printers, or \"default\")")),
@@ -494,6 +507,11 @@ impl Automation {
             out["color_management"] =
                 json!({ "profile": c.profile.name(), "rendering_intent": c.intent.id(), "black_point_compensation": c.black_point });
         }
+        if by_page {
+            // Pages of a size no paper has went on `paper`: say which.
+            let other: Vec<usize> = print::pages_without_paper(&sizes, &settings).into_iter().map(|p| p + 1).collect();
+            out["pages_without_paper"] = json!(other);
+        }
         if !scripts.is_empty() {
             out["will_print"] = crate::a11y::form_tools::js_output_json(&scripts);
         }
@@ -507,7 +525,14 @@ impl Automation {
                 // (v4) drivers print them as they are.
                 let flatten = job.printer.as_deref().is_some_and(spool::gdi_driver);
                 let bytes = pdfcraft_engine::spooler::spooler_copy(bytes, &mut job, flatten);
-                out["job"] = json!(spool::submit(&bytes, &job).map_err(|e| failed(e.to_string()))?);
+                out["job"] = if by_page {
+                    let jobs = print::paper_jobs(bytes, &job, paper, &printer_papers).map_err(|e| failed(e.to_string()))?;
+                    out["jobs"] = json!(jobs.len());
+                    let sent = print::send_paper_jobs(&jobs, &mut |_, _| {}, &mut |pdf, job, _| spool::submit(pdf, job).map_err(|e| e.to_string()));
+                    json!(sent.map_err(failed)?)
+                } else {
+                    json!(spool::submit(&bytes, &job).map_err(|e| failed(e.to_string()))?)
+                };
             }
         }
         Ok(out)

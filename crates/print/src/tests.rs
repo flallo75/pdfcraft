@@ -1999,3 +1999,102 @@ fn texts_read_up_answers_many_pages_from_one_walk() {
     assert!(up.iter().all(|u| !u), "upright text, and no page 3000");
     assert_eq!(up[1], text_reads_up(&doc, 1));
 }
+
+const A3: (f64, f64) = (841.89, 1190.55);
+const A4: (f64, f64) = (595.28, 841.89);
+
+/// The paper each page of a mixed document prints on when it is chosen by page size: its own in
+/// either orientation, a rounded size included, and the chosen one for a size no paper has.
+#[test]
+fn each_page_prints_on_the_paper_of_its_size() {
+    let sizes = [(595.0, 842.0), (1191.0, 842.0), (300.0, 400.0), (596.0, 842.0)];
+    let letter = PAPERS[0].1;
+    let s = Settings { page_papers: vec![A3, A4], ..settings(vec![0, 1, 2, 3], Layout::Size(SizeMode::Actual)) };
+    let on: Vec<_> = layout(&sizes, &s).unwrap().iter().map(|s| s.size).collect();
+    assert_eq!(on, [A4, (A3.1, A3.0), letter, A4]);
+    assert_eq!(pages_without_paper(&sizes, &s), [2], "the page on the chosen paper is reported");
+    // A printer without A3 is never sent any.
+    let s = Settings { page_papers: vec![A4], ..s };
+    assert_eq!(pages_without_paper(&sizes, &s), [1, 2]);
+}
+
+/// A print of `sizes`, each page on its own paper, as the jobs it goes to the spooler as.
+fn mixed(sizes: &[(f64, f64)], job: &Job) -> Vec<PaperJob> {
+    let blank = fixture(sizes.len());
+    let mut doc = blank.clone();
+    for (page, size) in pdfcraft_model::pages(&blank).iter().zip(sizes) {
+        let media = Object::Array(vec![Object::Real(0.0), Object::Real(0.0), Object::Real(size.0), Object::Real(size.1)]);
+        doc.update_dict(page.obj, |d| d.set(b"MediaBox".to_vec(), media)).unwrap();
+    }
+    let s = Settings { paper: A4, page_papers: vec![A3, A4], ..settings((0..sizes.len()).collect(), Layout::Size(SizeMode::Actual)) };
+    paper_jobs(impose(&doc, &s).unwrap(), job, A4, &[]).unwrap()
+}
+
+fn option<'a>(job: &'a Job, key: &str) -> Option<&'a str> {
+    job.options.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+}
+
+/// The job for A4 paper from tray 1.
+fn a4_job() -> Job {
+    Job { options: vec![("InputSlot".into(), "Tray1".into()), ("media".into(), "A4".into())], ..Job::default() }
+}
+
+/// A job carries one paper, so each run of pages on one paper is a job of its own, in page order,
+/// with that paper's media. The tray picked for the chosen paper doesn't hold the other one.
+#[test]
+fn sheets_on_several_papers_go_as_a_job_for_each_run() {
+    let turned = (A4.1, A4.0);
+    let jobs = mixed(&[A4, turned, A3, A4], &a4_job());
+    let seen: Vec<_> = jobs.iter().map(|j| (j.sheets, option(&j.job, "media"), option(&j.job, "InputSlot"))).collect();
+    assert_eq!(seen, [(2, Some("A4"), Some("Tray1")), (1, Some("A3"), None), (1, Some("A4"), Some("Tray1"))]);
+    // Each job's PDF holds its own pages only, with their content.
+    for (job, first) in jobs.iter().zip([1, 3, 4]) {
+        let doc = Document::open(job.pdf.clone()).unwrap();
+        let pages = pdfcraft_model::pages(&doc);
+        assert_eq!(pages.len(), job.sheets);
+        let forms: Vec<String> = doc
+            .object_numbers()
+            .into_iter()
+            .filter_map(|n| match &*doc.get(ObjRef::new(n, doc.generation(n))) {
+                Object::Stream(s) => s.decoded().ok().map(|b| String::from_utf8_lossy(&b).into_owned()),
+                _ => None,
+            })
+            .filter(|b| b.contains("(Page "))
+            .collect();
+        assert_eq!(forms.len(), job.sheets, "no other page is left in the file");
+        assert!(forms.iter().any(|f| f.contains(&format!("(Page {first})"))));
+    }
+}
+
+/// Collated copies come out a whole copy at a time, so the jobs repeat; uncollated ones leave the
+/// copies to each job. One paper throughout stays one job with its copies.
+#[test]
+fn copies_on_several_papers_keep_their_order() {
+    let papers = |jobs: &[PaperJob]| jobs.iter().map(|j| (option(&j.job, "media").unwrap_or("").to_string(), j.job.copies)).collect::<Vec<_>>();
+    let of = |media: &str, copies| (media.to_string(), copies);
+    let collated = Job { copies: 2, collate: true, ..a4_job() };
+    assert_eq!(papers(&mixed(&[A4, A3], &collated)), [of("A4", 1), of("A3", 1), of("A4", 1), of("A3", 1)]);
+    assert_eq!(papers(&mixed(&[A4, A3], &Job { collate: false, ..collated.clone() })), [of("A4", 2), of("A3", 2)]);
+    assert_eq!(papers(&mixed(&[A3, A3], &collated)), [of("A3", 2)]);
+}
+
+/// A job that fails after others were sent says so: the paper is already in the tray.
+#[test]
+fn a_failure_part_way_says_what_was_already_sent() {
+    let jobs = mixed(&[A4, A4, A3], &a4_job());
+    let mut heard = Vec::new();
+    let mut sent = 0;
+    let failed = send_paper_jobs(&jobs, &mut |done, of| heard.push((done, of)), &mut |_, job, _| {
+        if option(job, "media") == Some("A3") {
+            return Err("no A3 paper".into());
+        }
+        sent += 1;
+        Ok(String::new())
+    })
+    .unwrap_err();
+    assert_eq!(sent, 1);
+    assert!(failed.contains("no A3 paper") && failed.contains("2 of 3"), "{failed}");
+    assert_eq!(heard, [(2, 3)]);
+    let first = send_paper_jobs(&jobs, &mut |_, _| {}, &mut |_, _, _| Err("offline".into())).unwrap_err();
+    assert_eq!(first, "offline", "nothing was sent before it");
+}

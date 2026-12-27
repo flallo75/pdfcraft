@@ -87,6 +87,10 @@ pub struct PrintDraft {
     pub black_only: bool,
     /// Index into the paper list: the standard sizes, then `custom_papers`.
     pub paper: usize,
+    /// Print each page on the paper of its own size; `paper` is for the pages no paper fits.
+    pub paper_by_page: bool,
+    /// The chosen printer's own papers, as its driver listed them; empty until they are read.
+    pub printer_sizes: Vec<spool::Paper>,
     /// Paper sizes added with Custom…, kept with the settings.
     pub custom_papers: Vec<crate::print_paper::CustomPaper>,
     /// The custom paper being added: name, width and height as typed (the preferences' unit).
@@ -171,6 +175,8 @@ impl Default for PrintDraft {
             black_only: false,
             dpi: 300.0,
             paper: 0,
+            paper_by_page: false,
+            printer_sizes: Vec::new(),
             custom_papers: Vec::new(),
             custom_new: None,
             paper_before_label: None,
@@ -231,8 +237,27 @@ impl PrintDraft {
     /// printer's media sizes and default paper are still being read in the background off the GUI thread.
     pub fn papers_loading(&self) -> bool {
         let Some(p) = self.printer.as_deref() else { return false };
-        (!self.paper_overridden || self.pending_setup_paper.as_ref().is_some_and(|(printer, _)| printer == p))
+        // Paper by page size needs the printer's list whatever paper was chosen.
+        (!self.paper_overridden || self.chooses_paper_by_page() || self.pending_setup_paper.as_ref().is_some_and(|(printer, _)| printer == p))
             && self.papers_loading.as_deref() == Some(p)
+    }
+
+    /// Whether each page prints on the paper of its own size: the choice is on, and pages print one
+    /// a sheet (a selected area is part of a page, so it says nothing about the paper).
+    pub fn chooses_paper_by_page(&self) -> bool {
+        self.paper_by_page && self.handling == Handling::Size && self.which != Which::Area
+    }
+
+    /// The papers a page's size can choose: the printer's own once it has listed them, so no page
+    /// is sent to a paper it lacks; otherwise every paper in the list.
+    fn page_papers(&self) -> Vec<(f64, f64)> {
+        if !self.chooses_paper_by_page() {
+            return Vec::new();
+        }
+        if self.printer.is_some() && !self.printer_sizes.is_empty() {
+            return self.printer_sizes.iter().map(|(_, size)| *size).collect();
+        }
+        self.papers.iter().map(|(_, size)| *size).chain(self.custom_papers.iter().map(|p| (p.width, p.height))).collect()
     }
 
     /// Drop forms from the old printer, while keeping standard and app-added custom papers.
@@ -276,10 +301,12 @@ impl PrintDraft {
         let current_name = self.paper_name().to_string();
         let current_size = self.paper_size();
         let mut papers = default_papers();
+        self.printer_sizes.clear();
         for (name, size) in detected {
             if !(size.0 >= 72.0 && size.1 >= 72.0 && size.0.is_finite() && size.1.is_finite()) {
                 continue;
             }
+            self.printer_sizes.push((name.clone(), size));
             let norm = (size.0.min(size.1), size.0.max(size.1));
             if !papers.iter().any(|(_, s)| {
                 let s_norm = (s.0.min(s.1), s.0.max(s.1));
@@ -517,6 +544,7 @@ impl PrintDraft {
             return Ok(print::Settings {
                 pages: vec![page],
                 paper,
+                page_papers: Vec::new(),
                 orientation: self.orientation,
                 layout: size,
                 content: self.content,
@@ -564,6 +592,7 @@ impl PrintDraft {
         Ok(print::Settings {
             pages,
             paper,
+            page_papers: self.page_papers(),
             orientation: self.orientation,
             layout,
             content: self.content,

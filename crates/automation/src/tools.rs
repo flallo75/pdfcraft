@@ -853,6 +853,7 @@ pub fn tools() -> Vec<ToolDef> {
                 "orientation": { "type": "string", "enum": ["auto", "portrait", "landscape"] },
                 "comments_forms": { "type": "string", "enum": ["document", "document-and-markups", "document-and-stamps", "form-fields-only"] },
                 "paper": { "type": "string", "description": "A paper name (US Letter, A4…) or a size of its own such as 8.5x14in, 210x297mm, 10x15cm or 612x792pt (1 to 200 inches a side). The paper the document is laid out on determines the `media` option sent to the printer; any caller-supplied `media` option in `options` is replaced by this paper." },
+                "paper_by_page": { "type": "boolean", "description": "Print each page on the paper of its own size (within about 1 mm, either orientation), from the printer's papers or, without a printer, the standard sizes; a page of any other size prints on paper and is listed in pages_without_paper. One page a sheet only (fit, actual, shrink or custom). A printer gets one job for each run of neighbouring pages on the same paper (jobs in the result), collated copies as those jobs repeated, and picks the tray that holds each paper; a tray named in options is used for paper only (a tray saved in a Windows driver's own preferences goes with every job, so leave it automatic). Default false: every page on paper." },
                 "path": { "type": "string" },
                 "printer": { "type": "string" },
                 "copies": { "type": "integer", "minimum": 1, "maximum": 999 },

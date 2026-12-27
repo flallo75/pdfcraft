@@ -55,6 +55,10 @@ pub type Spooler = std::sync::Arc<dyn Fn(&[u8], &spool::Job) -> Result<String, S
 /// A per-job driver dialog, replaceable by a host test.
 pub type DriverDialog = std::sync::Arc<dyn Fn(&mut spool::Job, Option<isize>) -> Result<bool, String> + Send + Sync>;
 
+/// What a print on the paper of each page's size needs to split into jobs: the paper chosen for the
+/// other pages, and the printer's own papers.
+type ByPage = ((f64, f64), Vec<spool::Paper>);
+
 /// The system spooler's printers, as the desktop app's [`PrinterSource`]: its queues only, with
 /// no driver asked anything, so the list never waits on a printer (#2192).
 pub fn system_printers() -> PrinterSource {
@@ -584,10 +588,14 @@ impl PdfCraftApp {
                 // CUPS is told which way the sheets run (#2713), unless a driver choice already
                 // says; Windows' print ticket already is.
                 let sizes: Vec<(f64, f64)> = doc.info.pages.iter().map(|p| (f64::from(p.width), f64::from(p.height))).collect();
-                if let Ok(sheets) = print::layout(&sizes, &settings) {
+                // On several papers each part of the print has its own (`paper_jobs`).
+                let by_page = self.print_draft.chooses_paper_by_page().then(|| (settings.paper, self.print_draft.printer_sizes.clone()));
+                if by_page.is_none()
+                    && let Ok(sheets) = print::layout(&sizes, &settings)
+                {
                     print::add_cups_orientation(&mut job.options, &sheets);
                 }
-                self.send_to_printer(printer, bytes, job)
+                self.send_to_printer(printer, bytes, job, by_page)
             }
             None => self.save_print_pdf(&name, bytes),
         }?;
@@ -603,7 +611,7 @@ impl PdfCraftApp {
     /// the progress card counts the sheets as they reach the spooler, and the spooler's answer
     /// arrives as a notice.
     #[cfg(not(target_arch = "wasm32"))]
-    fn send_to_printer(&mut self, printer: String, bytes: Vec<u8>, mut job: spool::Job) -> Result<PrintStart, String> {
+    fn send_to_printer(&mut self, printer: String, bytes: Vec<u8>, mut job: spool::Job, by_page: Option<ByPage>) -> Result<PrintStart, String> {
         let ticket = self.print_tasks.next_ticket;
         self.print_tasks.next_ticket = ticket.wrapping_add(1);
         let count = Arc::new(super::job_count::JobCount::default());
@@ -618,14 +626,17 @@ impl PdfCraftApp {
                 // drivers print them as they are.
                 let flatten = job.printer.as_deref().is_some_and(spool::gdi_driver);
                 let bytes = pdfcraft_engine::spooler::spooler_copy(bytes, &mut job, flatten);
-                match &spooler {
-                    Some(submit) => submit(&bytes, &job),
-                    None => spool::submit_with_progress(&bytes, &job, &mut |sent, sheets| {
-                        progress.set(sent, sheets);
-                        wake.wake();
-                    })
-                    .map_err(|e| e.to_string()),
-                }
+                let mut submit = |bytes: &[u8], job: &spool::Job, progress: &mut dyn FnMut(usize, usize)| match &spooler {
+                    Some(submit) => submit(bytes, job),
+                    None => spool::submit_with_progress(bytes, job, progress).map_err(|e| e.to_string()),
+                };
+                let mut progress = |sent, sheets| {
+                    progress.set(sent, sheets);
+                    wake.wake();
+                };
+                let Some((paper, papers)) = by_page else { return submit(&bytes, &job, &mut progress) };
+                let jobs = print::paper_jobs(bytes, &job, paper, &papers).map_err(|e| e.to_string())?;
+                print::send_paper_jobs(&jobs, &mut progress, &mut submit)
             })
             .unwrap_or_else(|_| Err("the print job stopped unexpectedly".into()))
         });
@@ -636,7 +647,7 @@ impl PdfCraftApp {
 
     /// A browser has no spooler: `submit` answers at once.
     #[cfg(target_arch = "wasm32")]
-    fn send_to_printer(&mut self, printer: String, bytes: Vec<u8>, job: spool::Job) -> Result<PrintStart, String> {
+    fn send_to_printer(&mut self, printer: String, bytes: Vec<u8>, job: spool::Job, _by_page: Option<ByPage>) -> Result<PrintStart, String> {
         let msg = spool::submit(&bytes, &job).map_err(|e| e.to_string())?;
         self.report_print_job(&printer, Ok(msg));
         Ok(PrintStart::Sent)

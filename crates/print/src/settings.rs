@@ -168,6 +168,10 @@ pub struct Settings {
     pub pages: Vec<usize>,
     /// Paper (width, height) in points, portrait.
     pub paper: (f64, f64),
+    /// Choose the paper for each page: with [`Layout::Size`], a page prints on the paper here that
+    /// it was made for (see [`paper_for_page`](crate::paper_for_page)), and on `paper` when there is
+    /// none. Empty prints every page on `paper`.
+    pub page_papers: Vec<(f64, f64)>,
     pub orientation: Orientation,
     pub layout: Layout,
     pub content: Content,
@@ -225,6 +229,7 @@ impl Default for Settings {
         Settings {
             pages: Vec::new(),
             paper: PAPERS[0].1,
+            page_papers: Vec::new(),
             orientation: Orientation::Auto,
             layout: Layout::default(),
             content: Content::default(),

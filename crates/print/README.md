@@ -131,8 +131,17 @@ For example, `doc_print` with `paper: "ARCH D"`, `layout: "actual"`,
 **Match page at 100%** uses the currently viewed document page to choose a standard
 sheet (either orientation, within 0.5 pt for rounded metric dimensions), Actual size
 and Auto orientation. It leaves the selected page range intact. It is disabled
-for a custom page size with no matching preset. One preset applies to the whole job;
-this is not per-page paper-source selection.
+for a custom page size with no matching preset. It sets one
+paper for the whole job.
+
+**Match paper to each page's size** (`doc_print` with `paper_by_page`) prints each page on the
+printer's paper of its own size, within about a millimetre and in either orientation; a page of
+any other size prints on the chosen paper. It works with one page a sheet (Fit, Actual size,
+Shrink or a custom scale). A print job carries one paper, so the sheets go to the spooler as one
+job for each run of neighbouring sheets on the same paper (`paper_jobs`), and collated copies as
+those jobs repeated. With two-sided printing, each change of paper starts a new sheet. The printer picks the tray that holds each paper. A tray chosen among
+the CUPS driver options is used for the chosen paper only; one saved in a Windows driver's own
+Preferences goes with every job, so leave it on automatic there. Other people's jobs can come between the parts.
 
 **PDF scale** describes the source-to-sheet transform in the previewed print-ready
 PDF, not measured physical output. Fit reserves an 18 pt margin and can reduce even

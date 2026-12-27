@@ -221,7 +221,9 @@ fn layout_size(sizes: &[(f64, f64)], pages: &[usize], settings: &Settings, mode:
             return Err(PrintError::Invalid("invalid page size".into()));
         }
         let d = area.map_or(page_size, |a| (a[2] - a[0], a[3] - a[1]));
-        let size = oriented(settings.paper, settings.orientation, d.0 > d.1);
+        // An area is part of a page: the page's size says nothing about its paper.
+        let own = if area.is_none() { crate::paper_for_page(page_size, &settings.page_papers) } else { None };
+        let size = oriented(own.unwrap_or(settings.paper), settings.orientation, d.0 > d.1);
         let fit = fit_scale(d, (size.0 - 2.0 * MARGIN, size.1 - 2.0 * MARGIN));
         let s = match mode {
             SizeMode::Fit => fit,

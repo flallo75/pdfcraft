@@ -173,6 +173,7 @@ impl PdfCraftApp {
             print_paper: (d.paper < d.paper_count()).then(|| d.paper_name().to_string()),
             print_paper_size: Some([size.0, size.1]),
             print_paper_overridden: Some(d.paper_overridden),
+            paper_by_page: Some(d.paper_by_page),
             print_printers: json_text(&crate::print_ui::setups_to_json(&d.setups)),
             duplex: Some(print_names::duplex(d.duplex).to_string()),
             grayscale: Some(d.grayscale),
@@ -488,6 +489,9 @@ impl PdfCraftApp {
         // them; a resolution the dialog doesn't offer keeps the default.
         if let Some(on) = p.as_image {
             draft.as_image = on;
+        }
+        if let Some(on) = p.paper_by_page {
+            draft.paper_by_page = on;
         }
         if let Some(on) = p.black_only {
             draft.black_only = on;

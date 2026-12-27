@@ -8412,11 +8412,11 @@ title = "Choose paper source by PDF page size"
 area = "L"
 tier = "P2"
 milestone = "M10"
-status = "planned"
-commands = []
-tools = []
-evidence = []
-notes = ""
+status = "shipped"
+commands = ["print.dialog"]
+tools = ["doc_print"]
+evidence = ["crates/print/src/tests.rs::each_page_prints_on_the_paper_of_its_size", "crates/print/src/tests.rs::sheets_on_several_papers_go_as_a_job_for_each_run", "crates/print/src/tests.rs::copies_on_several_papers_keep_their_order", "crates/ui-egui/tests/it/print.rs::a_mixed_document_prints_each_page_on_its_own_paper", "crates/automation/tests/it/automation.rs::doc_print_picks_the_paper_for_each_page"]
+notes = "Match paper to each page's size (Print dialog, off by default) and doc_print paper_by_page: each page prints on the printer's paper of its own size (about 1 mm, either orientation), other pages on the chosen paper. One page a sheet only. A print job carries one paper, so the spooler gets one job per run of neighbouring pages on the same paper, and collated copies as those jobs repeated; the printer picks the tray. Not yet: a single job for the whole document, two-sided sheets across a change of paper, and a check on a physical printer."
 
 [[feature]]
 id = "print.duplex"

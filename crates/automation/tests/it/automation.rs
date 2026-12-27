@@ -8068,6 +8068,27 @@ fn printing_through_tools() {
     assert!(matches!(a.call("doc_print", &json!({ "doc": doc, "pages": "99", "path": "x.pdf" })), Err(ToolError::InvalidArgs(_))));
 }
 
+/// Each page on the paper of its own size: the sheets follow the pages, the pages no paper fits are
+/// named, and a layout that puts several pages on a sheet is refused.
+#[test]
+fn doc_print_picks_the_paper_for_each_page() {
+    let dir = workdir("print-by-page");
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "a.pdf" }))["doc"].as_u64().unwrap();
+    ok(&mut a, "page_insert_blank", json!({ "doc": doc, "at": 1, "width": 1190.55, "height": 841.89 }));
+    ok(&mut a, "page_insert_blank", json!({ "doc": doc, "at": 2, "width": 300, "height": 400 }));
+    let print = json!({ "doc": doc, "pages": "1-2", "paper": "A4", "paper_by_page": true, "path": "mixed.pdf" });
+    let r = ok(&mut a, "doc_print", print.clone());
+    assert_eq!(r["pages_without_paper"], json!([2]));
+    let printed = ok(&mut a, "doc_open", json!({ "path": "mixed.pdf" }))["doc"].as_u64().unwrap();
+    let info = ok(&mut a, "doc_info", json!({ "doc": printed }));
+    let width = |i: usize| info["pages"][i]["width"].as_f64().unwrap();
+    assert!((width(0) - 1190.55).abs() < 1.0 && (width(1) - 595.28).abs() < 1.0, "A3 landscape, then A4: {info}");
+    let mut booklet = print;
+    booklet["layout"] = json!("booklet");
+    assert!(matches!(a.call("doc_print", &booklet), Err(ToolError::InvalidArgs(m)) if m.contains("paper_by_page")));
+}
+
 #[test]
 fn printer_papers_through_tools() {
     let dir = workdir("printer-papers");

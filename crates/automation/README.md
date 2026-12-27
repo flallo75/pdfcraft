@@ -53,6 +53,21 @@ at JPEG quality 85 and keeps lossless graphics and masked images at their origin
 and samples. The tool writes the destination only when the output is smaller and leaves the
 open document unchanged.
 
+## Printing on several paper sizes
+
+`doc_print` with `paper_by_page: true` prints each page on the paper of its own size: the
+printer's papers, or the standard sizes when saving to `path`. A page of any other size prints on
+`paper` and is listed in `pages_without_paper`. A printer gets one job for each run of
+neighbouring pages on the same paper, and `jobs` says how many. See
+[crates/print](../print/README.md#architectural-sheets-and-scale) for the matching rule and limits.
+
+```sh
+pdfcraft-cli run --script steps.json
+# [{"tool": "doc_open", "args": {"path": "mixed.pdf"}},
+#  {"tool": "doc_print", "args": {"doc": 1, "printer": "default", "layout": "actual",
+#                                 "paper": "A4", "paper_by_page": true}}]
+```
+
 ## Text search and cache limits
 
 `text_word_count` counts the current snapshot without filling the text cache. It returns totals
