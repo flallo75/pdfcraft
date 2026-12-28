@@ -2516,14 +2516,14 @@ notes = "Add and Update are atomic across all selected pages: errors preserve ex
 
 [[feature]]
 id = "edit.header-footer-tokens"
-title = "Page number and date tokens in header and footer"
+title = "Page number, date, file name and bookmark tokens in header and footer"
 area = "C"
 tier = "P0"
 milestone = "M7"
 status = "shipped"
 commands = ["edit.header_footer"]
 tools = ["doc_header_footer"]
-evidence = ["crates/edit/src/tests.rs::tokens_expand", "crates/engine/src/tests.rs::headers_footers_watermarks_and_backgrounds_show_update_and_remove"]
+evidence = ["crates/automation/tests/it/automation.rs::header_footer_takes_a_preset_file_and_the_file_name_and_bookmark_tokens", "crates/edit/src/tests.rs::tokens_expand", "crates/engine/src/tests.rs::headers_footers_watermarks_and_backgrounds_show_update_and_remove"]
 notes = "<<1>>, <<n>>, <<1 of n>>, <<Page 1 of n>>, dates (US, ISO, day-first with slashes and the dotted <<dd.mm.yyyy>>, <<d.m.yyyy>>, <<dd.mm.yy>>, <<d.m.yy>>), Bates. Month names are English only"
 
 [[feature]]
@@ -2628,11 +2628,11 @@ title = "Saved header/footer and watermark settings"
 area = "C"
 tier = "P2"
 milestone = "M7"
-status = "planned"
-commands = []
-tools = []
-evidence = []
-notes = ""
+status = "partial"
+commands = ["edit.header_footer"]
+tools = ["doc_header_footer"]
+evidence = ["crates/ui-egui/tests/it/marks.rs::a_header_and_footer_preset_is_saved_chosen_again_and_deleted", "crates/ui-egui/tests/it/marks.rs::a_header_and_footer_preset_is_exported_and_imported", "crates/automation/tests/it/automation.rs::header_footer_takes_a_preset_file_and_the_file_name_and_bookmark_tokens"]
+notes = "Header and footer only: named presets saved, deleted, imported and exported as JSON from the dialog (files under presets/header_footer beside the settings; in the settings on the web), and doc_header_footer's preset reads the same file. Watermark presets are not done"
 
 [[feature]]
 id = "edit.bates-numbering"

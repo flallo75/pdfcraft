@@ -1093,3 +1093,91 @@ fn a_picture_behind_the_page_is_covered_where_the_page_paints() {
     assert_eq!(shown_at(&h, on_page(page, 150.0, 380.0)), egui::Color32::WHITE, "above the picture, white paper");
     assert_eq!(shown_at(&h, on_page(page, 150.0, 20.0)), egui::Color32::WHITE, "below the picture, white paper");
 }
+
+fn attach_settings(h: &mut Rig, dir: &std::path::Path) {
+    use craft::settings::{Location, OpenOptions};
+    let store = pdfcraft_ui_egui::settings::Store::open_with(OpenOptions::new(Location::Dir(dir.into()))).0;
+    h.state_mut().attach_settings(store);
+}
+
+fn open_header_footer(h: &mut Rig) {
+    assert!(h.execute("edit.header_footer"));
+    h.steps(3);
+}
+
+fn press(h: &mut Rig, label: &str) {
+    h.get_by_label(label).click();
+    h.steps(3);
+}
+
+#[test]
+fn a_header_and_footer_preset_is_saved_chosen_again_and_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness();
+    attach_settings(&mut h, dir.path());
+    open_header_footer(&mut h);
+    set_field(&mut h, MarkKind::HeaderFooter, "hf.text.1", json!("Client copy"));
+    set_field(&mut h, MarkKind::HeaderFooter, "hf.margin.0", json!(1.0));
+    press(&mut h, "Save preset…");
+    set_json(&mut h, "marks.header_footer.preset_name", "name", json!("Client"));
+    // The name dialog's OK stands over the one of the dialog under it.
+    h.query_all_by_label("OK").last().expect("the name dialog's OK").click();
+    h.steps(3);
+    assert_eq!(fields(&h, MarkKind::HeaderFooter).text("preset"), Some("Client"));
+    assert!(dir.path().join("presets/header_footer/Client.json").is_file());
+
+    // Editing by hand leaves the preset as it was saved.
+    set_field(&mut h, MarkKind::HeaderFooter, "hf.text.1", json!("Draft"));
+    h.steps(2);
+    assert_eq!(fields(&h, MarkKind::HeaderFooter).text("preset"), Some(""));
+    set_range(&mut h, MarkKind::HeaderFooter, PageRange { subset: Subset::Odd, ..PageRange::default() });
+    let range = fields(&h, MarkKind::HeaderFooter).get("range").cloned();
+    set_field(&mut h, MarkKind::HeaderFooter, "preset", json!("Client"));
+    h.steps(3);
+    let now = fields(&h, MarkKind::HeaderFooter);
+    assert_eq!(now.text("hf.text.1"), Some("Client copy"));
+    assert_eq!(now.get("range").cloned(), range, "the page range is the document's, not the preset's");
+
+    press(&mut h, "Delete preset");
+    assert!(!dir.path().join("presets/header_footer/Client.json").exists());
+    assert_eq!(fields(&h, MarkKind::HeaderFooter).text("preset"), Some(""));
+}
+
+#[test]
+fn a_header_and_footer_preset_is_exported_and_imported() {
+    use craft::host::{Picked, ScriptedFiles};
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out/Letterhead.json");
+    let file = br#"{"format":"header_footer","version":1,"footer_right":"<<filename>>"}"#.to_vec();
+    let files = Arc::new(ScriptedFiles::answering([Picked::Contents(vec![("Letterhead.json".into(), file)]), Picked::Paths(vec![out.clone()])]));
+    let mut h = harness_with_files(FIXTURE.to_vec(), files.clone());
+    attach_settings(&mut h, dir.path());
+    open_header_footer(&mut h);
+    press(&mut h, "Import preset…");
+    h.steps(3);
+    let now = fields(&h, MarkKind::HeaderFooter);
+    assert_eq!(now.text("preset"), Some("Letterhead"));
+    assert_eq!(now.text("hf.text.5"), Some("<<filename>>"));
+
+    press(&mut h, "Export preset…");
+    h.steps(3);
+    let written = String::from_utf8(files.file(&out).expect("the exported file")).unwrap();
+    assert!(written.contains("\"header_footer\"") && written.contains("<<filename>>"), "{written}");
+}
+
+#[test]
+fn the_dialog_types_the_document_tokens_into_the_focused_box() {
+    let mut h = harness();
+    open_header_footer(&mut h);
+    h.get_by_role_and_label(egui::accesskit::Role::MultilineTextInput, BOX_LABELS[3]).click();
+    h.steps(2);
+    press(&mut h, "Insert File Name");
+    press(&mut h, "Insert Bookmark Title");
+    assert_eq!(fields(&h, MarkKind::HeaderFooter).text("hf.text.3"), Some("<<filename>><<bookmark>>"));
+}
+
+fn set_json(h: &mut Rig, dialog: &str, field: &str, value: serde_json::Value) {
+    let ctx = h.ctx.clone();
+    h.state_mut().dialogs.set_json_field(&ctx, dialog_id(dialog.to_string()), field, value).unwrap();
+    h.steps(2);
+}

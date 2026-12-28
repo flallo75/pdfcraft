@@ -10,6 +10,7 @@ use craft::behavior::CanvasTransform;
 use craft::host::queue::{JobQueue, Priority, QueueOptions, QueueOrder};
 use craft::pages::ui::{PageRangeChoices, PageRangeOptions};
 use craft::pages::{PageRange, PageScope, Subset};
+use craft::ui::buttons::Button;
 use craft::ui::choice::Segmented;
 use craft::ui::contract::{Bind, Entry, Props, Show, ShowContainer};
 use craft::ui::dialog::{DialogResult, StackDialog, dialog_id};
@@ -31,6 +32,9 @@ use pdfcraft_engine::{Backdrop, Background, DocId, Edit, FontFamily, HeaderFoote
 
 use super::marks_picture::{FileKey, Glass, Layer, PICTURE_SIDE, Picture, PictureMark, Rendered};
 use crate::PdfCraftApp;
+
+mod hf_presets;
+use hf_presets::HeaderFooterPresets;
 
 /// How far a watermark may be moved from the page centre, in points.
 const MAX_OFFSET: f64 = 20_000.0;
@@ -779,6 +783,30 @@ fn rotation_presets() -> Param {
     .beside_previous()
 }
 
+/// Buttons that type the file name or bookmark token into the text box that has focus.
+fn document_tokens_row() -> Param {
+    Param::custom("hf.tokens", tl!("Document text"), |ui, fields, _| {
+        let focused = fields.int("hf.focused").map_or(0, |k| k.clamp(0, 5));
+        let row = Row::new().show(ui, |ui, _| {
+            let mut pressed = None;
+            for (token, label) in [("<<filename>>", tl!("Insert File Name")), ("<<bookmark>>", tl!("Insert Bookmark Title"))] {
+                if Button::new(label).show(ui).clicked() {
+                    pressed = Some(token);
+                }
+            }
+            pressed
+        });
+        if let Some(token) = row.inner.flatten() {
+            let key = format!("hf.text.{focused}");
+            let text = format!("{}{token}", fields.text(&key).unwrap_or_default());
+            fields.set(key, FieldValue::Text(text));
+        }
+        row.output
+    })
+    .companions((0..6).map(|k| format!("hf.text.{k}")))
+    .full_width()
+}
+
 /// The six text boxes of Header & Footer: the box with focus is kept under `hf.focused`, which
 /// Insert Page Number and Insert Date type into.
 fn boxes_row() -> Param {
@@ -863,6 +891,7 @@ fn rows(kind: MarkKind, g: &Geometry, which: Option<&[(String, String)]>) -> Vec
                 rows.push(if k == 0 { margin } else { margin.beside_previous() });
             }
             rows.push(boxes_row());
+            rows.push(document_tokens_row());
             let list = |formats: &[&str]| {
                 formats.iter().enumerate().map(|(k, f)| (k.to_string(), f.trim_matches(['<', '>']).to_string())).collect::<Vec<_>>()
             };
@@ -999,6 +1028,8 @@ type Removed = (&'static str, Option<usize>);
 /// cancels its jobs.
 pub struct MarksPreview {
     kind: MarkKind,
+    /// The header and footer dialog's saved presets.
+    presets: HeaderFooterPresets,
     backdrops: JobQueue<BackdropKey, Result<Vec<Option<Backdrop>>, String>>,
     renders: JobQueue<RenderKey, Result<egui::ColorImage, String>>,
     /// The document without what Update replaces, and what it keeps over the draft.
@@ -1025,6 +1056,7 @@ impl MarksPreview {
     fn new(kind: MarkKind, jobs: Arc<dyn craft::host::Jobs>, wake: craft::host::Wake) -> Self {
         Self {
             kind,
+            presets: HeaderFooterPresets::default(),
             backdrops: queue(jobs.clone(), wake.clone(), "marks-backdrops"),
             renders: queue(jobs.clone(), wake.clone(), "marks-preview"),
             unmarked: None,
@@ -1346,6 +1378,11 @@ impl PdfCraftApp {
         let base = self.marks_draft.clone();
         let which = which_choices(&base);
         let heading = title(kind, replace);
+        let mut preview = MarksPreview::new(kind, self.host.jobs_shared().clone(), self.wake.clone());
+        if kind == MarkKind::HeaderFooter {
+            preview.presets = HeaderFooterPresets::open(self);
+        }
+        let preset_names = preview.presets.names();
         // Passed inline: a closure made apart from the call gets one lifetime for its argument and result.
         // PLAN: assumed `self.dialogs: DialogHost`, `self.host`/`self.wake` (pdf-hub-w1 note 11)
         let mut dialog = HostedParamDialog::new(ctx, dialog_key(kind), fields, move |fields: &mut DialogFields| {
@@ -1356,7 +1393,11 @@ impl PdfCraftApp {
             let applies = notes.applies;
             let refusal = notes.reason.clone();
             let alone = draft.removed_alone(kind).is_some();
-            let mut dialog = ParamDialog::new(dialog_key(kind), heading.clone(), rows(kind, &geometry, which.as_deref()))
+            let mut params = rows(kind, &geometry, which.as_deref());
+            if kind == MarkKind::HeaderFooter {
+                params.splice(0..0, hf_presets::rows(&preset_names));
+            }
+            let mut dialog = ParamDialog::new(dialog_key(kind), heading.clone(), params)
                 .values(craft::ui::contract::Bind::bound(fields))
                 .previews(true)
                 .ok_enabled(notes.ready)
@@ -1404,7 +1445,7 @@ impl PdfCraftApp {
             keys: None,
         }));
         self.dialogs.open(dialog);
-        self.marks_preview = Some(MarksPreview::new(kind, self.host.jobs_shared().clone(), self.wake.clone()));
+        self.marks_preview = Some(preview);
     }
 
     /// The pages (0-based) selected in view `index`.
@@ -1433,12 +1474,22 @@ impl PdfCraftApp {
             return;
         };
 
-        let (fields, colour, path, action, step) = {
+        let (mut fields, colour, path, action, step) = {
             let Some(dialog) = self.dialogs.get_mut_by_id::<HostedParamDialog>(id) else {
                 return;
             };
             (dialog.fields().clone(), dialog.take_color_request(), dialog.pick_path(), dialog.take_action(), dialog.take_preview_step())
         };
+        if kind == MarkKind::HeaderFooter {
+            let before = fields.clone();
+            let serial = self.dialogs.open_serial(id);
+            preview.presets.pass(self, ctx, id, serial, &mut fields, &MarginUnits::of(self.units));
+            if let Some(dialog) = self.dialogs.get_mut_by_id::<HostedParamDialog>(id) {
+                for (key, value) in fields.iter().filter(|(key, value)| before.get(key) != Some(*value)) {
+                    dialog.set_field(key, value.clone());
+                }
+            }
+        }
         if let Some(request) = colour {
             let key = request.key.clone();
             self.open_colour_picker(crate::colour_picker::PickerHost::App, request, move |app: &mut PdfCraftApp, _: &egui::Context, colour| {
@@ -1577,6 +1628,21 @@ impl PdfCraftApp {
 
     /// The file Browse picked, for the dialog that asked: dropped when that dialog is closed, or
     /// was opened again since (`serial`).
+    /// A preset was imported as `name`: chosen in the dialog that asked, if it is still open. The
+    /// next pass fills the dialog from it.
+    fn header_footer_preset_imported(&mut self, serial: Option<u64>, name: &str) {
+        let id = dialog_id(dialog_key(MarkKind::HeaderFooter));
+        if self.dialogs.open_serial(id) != serial {
+            return;
+        }
+        if let Some(preview) = &self.marks_preview {
+            preview.presets.refresh(self);
+        }
+        if let Some(dialog) = self.dialogs.get_mut_by_id::<HostedParamDialog>(id) {
+            dialog.set_field(hf_presets::PRESET, FieldValue::Text(name.to_owned()));
+        }
+    }
+
     fn marks_picked(&mut self, kind: MarkKind, serial: Option<u64>, name: String, bytes: Vec<u8>) {
         let id = dialog_id(dialog_key(kind));
         if self.marks_preview.is_none() || self.dialogs.open_serial(id) != serial {

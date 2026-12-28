@@ -18690,3 +18690,31 @@ fn extract_delete_requires_a_destination_and_preserves_its_output() {
         assert_eq!(page_text(&mut a, extracted), ["Page 2"]);
     }
 }
+
+#[test]
+fn header_footer_takes_a_preset_file_and_the_file_name_and_bookmark_tokens() {
+    let dir = workdir("hf-preset");
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "a.pdf" }))["doc"].as_u64().unwrap();
+    ok(&mut a, "bookmark_add", json!({ "doc": doc, "title": "Second part", "page": 2 }));
+    std::fs::write(
+        dir.join("client.json"),
+        r#"{"format":"header_footer","version":1,"header_left":"<<filename>>","footer_left":"[<<bookmark>>]","footer_right":"ACME","margins":[36,36,5,5]}"#,
+    )
+    .unwrap();
+    // An argument beside the preset takes its place.
+    ok(&mut a, "doc_header_footer", json!({ "doc": doc, "preset": "client.json", "footer_right": "Draft" }));
+    let texts = page_text(&mut a, doc);
+    assert!(texts.iter().all(|t| t.contains('a') && t.contains("Draft") && !t.contains("ACME")), "{texts:?}");
+    assert!(texts[0].contains("[]") && texts[1].contains("[Second part]") && texts[2].contains("[Second part]"), "{texts:?}");
+
+    std::fs::write(dir.join("other.json"), r#"{"format":"watermark","version":1}"#).unwrap();
+    let refused = a.call("doc_header_footer", &json!({ "doc": doc, "preset": "other.json" }));
+    assert!(matches!(refused, Err(ToolError::InvalidArgs(e)) if e.starts_with("preset:")));
+
+    // A bookmark title the fonts can't draw is refused, and nothing is drawn.
+    ok(&mut a, "bookmark_add", json!({ "doc": doc, "title": "\u{4e2d}", "page": 1 }));
+    let before = page_text(&mut a, doc);
+    assert!(a.call("doc_header_footer", &json!({ "doc": doc, "header_right": "<<bookmark>>" })).is_err());
+    assert_eq!(page_text(&mut a, doc), before);
+}

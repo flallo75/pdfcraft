@@ -264,7 +264,7 @@ fn an_image_drawn_by_a_stream_keeping_header_settings_stays() {
     let mut doc = one_page(b"q 10 0 0 10 10 270 cm /Im1 Do Q", "/XObject << /Im1 7 0 R >>", vec![img]);
     let mut hf = pdfcraft_edit::HeaderFooter::default();
     hf.text[1] = "SECRET9".into();
-    pdfcraft_edit::add_header_footer(&mut doc, &[0], &hf, false, &pdfcraft_edit::Context { date: (2026, 10, 1) }).unwrap();
+    pdfcraft_edit::add_header_footer(&mut doc, &[0], &hf, false, &pdfcraft_edit::Context { date: (2026, 10, 1), ..Default::default() }).unwrap();
     let page = doc.resolve(&Object::Ref(ObjRef::new(3, 0))).as_dict().unwrap().clone();
     let mut contents = doc.resolve(page.get(b"Contents").unwrap()).as_array().unwrap().to_vec();
     let settings = contents
@@ -770,7 +770,7 @@ fn a_redacted_header_keeps_no_copy_of_its_text() {
     let mut doc = one_page(b"BT /F1 10 Tf 10 100 Td (AB) Tj ET", "", vec![]);
     let mut hf = pdfcraft_edit::HeaderFooter { shrink: true, ..Default::default() };
     hf.text[1] = "SECRET9".into();
-    pdfcraft_edit::add_header_footer(&mut doc, &[0], &hf, false, &pdfcraft_edit::Context { date: (2026, 10, 1) }).unwrap();
+    pdfcraft_edit::add_header_footer(&mut doc, &[0], &hf, false, &pdfcraft_edit::Context { date: (2026, 10, 1), ..Default::default() }).unwrap();
     assert!(write_full(&doc, &SaveOptions::default()).unwrap().windows(7).any(|w| w == b"SECRET9"), "the settings are written in the clear");
     mark(&mut doc, 0, &[[0.0, 240.0, 300.0, 300.0]], "");
     apply(&mut doc, None).unwrap();
@@ -784,7 +784,7 @@ fn a_redacted_header_keeps_no_copy_of_its_text_however_its_streams_store_it() {
     let mut doc = one_page(b"BT /F1 10 Tf 10 100 Td (AB) Tj ET", "", vec![]);
     let mut hf = pdfcraft_edit::HeaderFooter { shrink: true, ..Default::default() };
     hf.text[1] = "SECRET9".into();
-    pdfcraft_edit::add_header_footer(&mut doc, &[0], &hf, false, &pdfcraft_edit::Context { date: (2026, 10, 1) }).unwrap();
+    pdfcraft_edit::add_header_footer(&mut doc, &[0], &hf, false, &pdfcraft_edit::Context { date: (2026, 10, 1), ..Default::default() }).unwrap();
     // As a rewriting tool may: one stream's settings moved to an object of their own, the
     // other's left in place, so the two entries are no longer the same value.
     let page = doc.resolve(&Object::Ref(ObjRef::new(3, 0))).as_dict().unwrap().clone();

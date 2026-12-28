@@ -101,7 +101,8 @@ pub struct HeaderFooter {
     /// `<<yyyy/mm/dd>>`, `<<yyyy/m/d>>`, `<<m/d/yy>>`, `<<mmmm d, yyyy>>`, the dotted day-first
     /// dates of German-speaking and much of Central and Eastern Europe `<<dd.mm.yyyy>>`,
     /// `<<d.m.yyyy>>`, `<<dd.mm.yy>>`, `<<d.m.yy>>`, and Bates numbers `<<Bates Number#6#1#PRE#SUF>>`
-    /// (digits, start, prefix, suffix).
+    /// (digits, start, prefix, suffix), the file name without its extension `<<filename>>` and
+    /// the title of the bookmark the page falls under `<<bookmark>>`.
     pub text: [String; 6],
     /// The standard face the text is drawn in (#3754): Helvetica (the default), Times or Courier.
     pub font: added::Family,
@@ -447,11 +448,42 @@ pub(crate) fn add_picture_resource(doc: &mut Document, page: &pdfcraft_model::Pa
     Ok(())
 }
 
-/// Values tokens need that come from outside the document.
+/// Values tokens need that come from outside the pages.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Context {
     /// Today's date: (year, month 1–12, day 1–31).
     pub date: (i64, u32, u32),
+    /// The document's file name, with its extension, for `<<filename>>`.
+    pub file_name: String,
+    /// The bookmarks that go to a page, as (0-based page, title) in outline order, for
+    /// `<<bookmark>>`.
+    pub bookmarks: Vec<(usize, String)>,
+}
+
+impl Context {
+    /// The file name without its extension.
+    fn file_stem(&self) -> String {
+        std::path::Path::new(&self.file_name).file_stem().map_or_else(String::new, |s| one_line(&s.to_string_lossy()))
+    }
+
+    /// The title of the bookmark page `page` falls under: the one that starts nearest at or
+    /// before it, and of those on the same page the last in the outline (the deepest section).
+    /// Empty before the first bookmark.
+    fn bookmark_at(&self, page: usize) -> String {
+        self.bookmarks.iter().filter(|(p, _)| *p <= page).max_by_key(|(p, _)| *p).map_or_else(String::new, |(_, t)| one_line(t))
+    }
+}
+
+/// A value from outside the template on one line: a line break in a name or title must not add
+/// a line to the header.
+fn one_line(s: &str) -> String {
+    s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+}
+
+/// Whether `template` takes text from the file or its bookmarks, which may hold characters the
+/// template itself does not.
+pub(crate) fn has_document_tokens(template: &str) -> bool {
+    template.contains("<<filename>>") || template.contains("<<bookmark>>")
 }
 
 // Model-derived transforms can contain tiny scale factors; retain their PDF decimal precision.
@@ -474,8 +506,9 @@ pub(crate) fn rgb(c: Rgb) -> String {
 
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
-/// Expand `<<…>>` tokens for page `index` (0-based within the range) of `count`.
-pub fn expand(template: &str, page_number: u32, count: usize, bates: u64, cx: &Context) -> String {
+/// Expand `<<…>>` tokens for the page numbered `page_number` of `count`, which is page `page`
+/// (0-based) of the document.
+pub fn expand(template: &str, page_number: u32, count: usize, bates: u64, page: usize, cx: &Context) -> String {
     let (y, m, d) = cx.date;
     let mut out = String::new();
     let mut rest = template;
@@ -489,6 +522,8 @@ pub fn expand(template: &str, page_number: u32, count: usize, bates: u64, cx: &C
         let token = &after[..end];
         let p = page_number;
         let value = match token {
+            "filename" => cx.file_stem(),
+            "bookmark" => cx.bookmark_at(page),
             "1" => p.to_string(),
             "n" => count.to_string(),
             "1 of n" => format!("{p} of {count}"),
@@ -546,8 +581,8 @@ mod expand_tests {
     #[test]
     fn expand_token_after_extra_angle_brackets() {
         let cx = Context::default();
-        assert_eq!(expand("<<<1>>>", 3, 9, 1, &cx), "<3>");
-        assert_eq!(expand("<< <<1>>", 3, 9, 1, &cx), "<< 3");
-        assert_eq!(expand("<<x>> <<1>>", 3, 9, 1, &cx), "<<x>> 3");
+        assert_eq!(expand("<<<1>>>", 3, 9, 1, 0, &cx), "<3>");
+        assert_eq!(expand("<< <<1>>", 3, 9, 1, 0, &cx), "<< 3");
+        assert_eq!(expand("<<x>> <<1>>", 3, 9, 1, 0, &cx), "<<x>> 3");
     }
 }

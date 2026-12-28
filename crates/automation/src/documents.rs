@@ -737,6 +737,17 @@ impl Automation {
         }))
     }
 
+    /// The settings of the header and footer preset file at `path`.
+    fn header_footer_preset(&self, path: &str) -> Result<pdfcraft_engine::HeaderFooter> {
+        use craft::settings::presets::PresetFolder;
+        use pdfcraft_engine::{HEADER_FOOTER_PRESET_KIND, HeaderFooterPreset};
+        let bytes = read_input(&self.resolve(path, false)?)?;
+        // Only its reader is used: the folder keeps nothing.
+        let format = PresetFolder::<HeaderFooterPreset>::in_settings(Arc::new(craft::host::MemorySections::default()), HEADER_FOOTER_PRESET_KIND);
+        let preset = format.from_bytes(&bytes).map_err(|e| ToolError::InvalidArgs(format!("preset: {e}")))?;
+        preset.settings().map_err(|e| ToolError::InvalidArgs(format!("preset: {e}")))
+    }
+
     pub(crate) fn apply(&mut self, a: &Args, edit: Edit) -> Result<Value> {
         let id = self.doc(a)?.id;
         self.session.apply(id, edit).map_err(failed)?;
@@ -851,15 +862,22 @@ impl Automation {
         let replace = a.opt_bool("replace")?.unwrap_or(false);
         let edit = match tool {
             "doc_header_footer" => {
-                let mut hf = HeaderFooter::default();
+                // A preset file sets every value; an argument given beside it takes its place.
+                let mut hf = match a.opt_str("preset")? {
+                    Some(path) => self.header_footer_preset(path)?,
+                    None => HeaderFooter::default(),
+                };
                 for (k, key) in ["header_left", "header_center", "header_right", "footer_left", "footer_center", "footer_right"].iter().enumerate() {
-                    hf.text[k] = a.opt_str(key)?.unwrap_or_default().to_string();
+                    if let Some(text) = a.opt_str(key)? {
+                        hf.text[k] = text.to_string();
+                    }
                 }
                 if let Some(s) = a.opt_num("font_size")? {
                     hf.font_size = s;
                 }
                 hf.font = match a.opt_str("font")? {
-                    None | Some("Helvetica") => pdfcraft_engine::FontFamily::Helvetica,
+                    None => hf.font,
+                    Some("Helvetica") => pdfcraft_engine::FontFamily::Helvetica,
                     Some("Times") => pdfcraft_engine::FontFamily::Times,
                     Some("Courier") => pdfcraft_engine::FontFamily::Courier,
                     Some(other) => {
@@ -874,7 +892,7 @@ impl Automation {
                 if let Some(s) = a.opt_int("start_number")? {
                     hf.start_number = s.clamp(1, u32::MAX as i64) as u32;
                 }
-                hf.shrink = a.opt_bool("shrink")?.unwrap_or(false);
+                hf.shrink = a.opt_bool("shrink")?.unwrap_or(hf.shrink);
                 match updating {
                     Some(mark) => Edit::UpdateHeaderFooter { old: mark.settings, pages, settings: hf },
                     None => Edit::AddHeaderFooter { pages, settings: hf, replace },

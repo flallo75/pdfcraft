@@ -247,7 +247,7 @@ pub struct PdfCraftApp {
     #[cfg(not(target_arch = "wasm32"))]
     file_panels: Option<craft::dialogs::service::FilePanels>,
     /// The settings store the preferences are read from and written to.
-    pub(crate) settings: Option<settings::Store>,
+    pub(crate) settings: Option<craft::settings::SharedSettings<settings::PdfCraftSettings>>,
     /// The dialogs, prompts and notices the app has open, and their results.
     pub dialogs: craft::ui::dialog::DialogHost,
     /// The questions an open asks (password, unlock, links, full screen) on the dialog host.

@@ -1,8 +1,8 @@
-use pdfcraft_fonts::shaped_text::{is_thai, thai_refusal, thai_width};
+use pdfcraft_fonts::shaped_text::{first_undrawable_in_line, is_thai, thai_refusal, thai_width};
 
 use super::marks::{
     Background, Context, HeaderFooter, HeaderFooterMark, MarkKind, MarkText, SETTINGS_KEY, Watermark, add_picture_resource, bates_start, expand,
-    matrix_number, n, picture, read, rgb, shrink_matrix,
+    has_document_tokens, matrix_number, n, picture, read, rgb, shrink_matrix,
 };
 use super::place::{
     END, Isolation, add_page_resources, add_resources, begin, check, check_on_top, content_list, contents, first_wrapper, free_font_name, insert_at,
@@ -243,6 +243,19 @@ fn add_header_footer_in_place(doc: &mut Document, pages: &[usize], hf: &HeaderFo
             remove_recorded(doc, old, pages)?;
         }
     }
+    // A file name or a bookmark title can hold what the fonts can't draw: refused before anything
+    // is drawn or replaced, as the same text typed in a box would be.
+    if hf.text.iter().any(|t| has_document_tokens(t)) {
+        for (k, &i) in pages.iter().enumerate() {
+            for t in hf.text.iter().filter(|t| has_document_tokens(t)) {
+                let k = k as u64;
+                let number = u32::try_from(u64::from(hf.start_number) + k).unwrap_or(u32::MAX);
+                if let Some(c) = expand(t, number, all.len(), bates0.saturating_add(k), i, cx).lines().find_map(first_undrawable_in_line) {
+                    return Err(undrawable(c));
+                }
+            }
+        }
+    }
     let settings = hf.to_object();
     let all = page_list(doc);
     let count = all.len();
@@ -252,10 +265,10 @@ fn add_header_footer_in_place(doc: &mut Document, pages: &[usize], hf: &HeaderFo
     let bates_of = |k: usize| bates0.checked_add(k as u64).ok_or_else(|| EditError::Invalid("the Bates numbers are too large".into()));
     // Every Thai line drawn on any page (a Bates prefix may join a template's Thai), for its fonts.
     let mut thai_lines = std::collections::BTreeSet::new();
-    if hf.text.iter().any(|t| t.chars().any(is_thai)) {
-        for k in 0..pages.len() {
+    if hf.text.iter().any(|t| has_document_tokens(t) || t.chars().any(is_thai)) {
+        for (k, &i) in pages.iter().enumerate() {
             let (number, bates) = (number_of(k)?, bates_of(k)?);
-            thai_lines.extend(hf.text.iter().flat_map(|t| expand(t, number, count, bates, cx).lines().map(str::to_owned).collect::<Vec<_>>()));
+            thai_lines.extend(hf.text.iter().flat_map(|t| expand(t, number, count, bates, i, cx).lines().map(str::to_owned).collect::<Vec<_>>()));
         }
     }
     let thai = MarkText::new(doc, &all, pages, thai_lines.iter().map(String::as_str))?;
@@ -272,7 +285,7 @@ fn add_header_footer_in_place(doc: &mut Document, pages: &[usize], hf: &HeaderFo
         let base = hf.font.base_font(false, false);
         let resource = free_font_name(doc, &page_fonts(doc, page), preferred, base);
         // Bates slots get a stream of their own, so removing Bates numbers leaves the rest.
-        let draw = Slots { hf, size: page.display_size(doc), number, count, bates, cx, resource: &resource, thai: &thai };
+        let draw = Slots { hf, size: page.display_size(doc), page: i, number, count, bates, cx, resource: &resource, thai: &thai };
         let streams: Vec<(bool, Vec<u8>)> = [false, true]
             .into_iter()
             .filter_map(|b| draw.body(|t| bates_start(t).is_some() == b).map(|body| (b, body)))
@@ -327,6 +340,8 @@ struct Slots<'a> {
     hf: &'a HeaderFooter,
     /// The page's displayed width and height.
     size: (f64, f64),
+    /// The page's place in the document (0-based).
+    page: usize,
     number: u32,
     count: usize,
     bates: u64,
@@ -352,7 +367,7 @@ impl Slots<'_> {
                 continue;
             }
             any = true;
-            let lines: Vec<String> = expand(template, self.number, self.count, self.bates, self.cx).lines().map(str::to_owned).collect();
+            let lines: Vec<String> = expand(template, self.number, self.count, self.bates, self.page, self.cx).lines().map(str::to_owned).collect();
             let header = slot < 3;
             let line_h = size * 1.2;
             for (li, line) in lines.iter().enumerate() {

@@ -371,6 +371,8 @@ pub(crate) struct EditCtx {
     pub(crate) date: Option<String>,
     /// Today in local time, for date tokens.
     pub(crate) today: (i64, u32, u32),
+    /// The document's file name, for the `<<filename>>` token.
+    pub(crate) file_name: String,
     pub(crate) seed: u64,
     pub(crate) count: u64,
     /// Platform CSPRNG (`getrandom::fill`). Tests replace it so Protect can fail closed.
@@ -447,6 +449,7 @@ impl EditCtx {
             highlight: false,
             date: now.map(pdfcraft_cos::pdf_date),
             today: (1970, 1, 1),
+            file_name: String::new(),
             seed,
             count: 0,
             rng: getrandom::fill,
@@ -699,6 +702,17 @@ fn unembed_fonts(
 }
 
 /// Perform an edit on a working copy (the caller discards it on error).
+/// What a header's tokens read from outside the pages. The outline is read only for a template
+/// that asks for it.
+fn mark_context(doc: &pdfcraft_cos::Document, cx: &EditCtx, settings: &pdfcraft_edit::HeaderFooter) -> pdfcraft_edit::Context {
+    let bookmarks = if settings.text.iter().any(|t| t.contains("<<bookmark>>")) {
+        pdfcraft_organize::bookmarks(doc).into_iter().filter_map(|b| Some((b.page?, b.title))).collect()
+    } else {
+        Vec::new()
+    };
+    pdfcraft_edit::Context { date: cx.today, file_name: cx.file_name.clone(), bookmarks }
+}
+
 pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut EditCtx) -> Result<(), EditError> {
     match edit {
         Edit::RotatePages { pages, degrees } => pdfcraft_organize::rotate_pages(doc, pages, *degrees)?,
@@ -1174,12 +1188,12 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
             pdfcraft_edit::add_printer_marks(doc, pages, settings, *replace)?;
         }
         Edit::AddHeaderFooter { pages, settings, replace } => {
-            let date = cx.today;
-            pdfcraft_edit::add_header_footer(doc, pages, settings, *replace, &pdfcraft_edit::Context { date })?;
+            let values = mark_context(doc, cx, settings);
+            pdfcraft_edit::add_header_footer(doc, pages, settings, *replace, &values)?;
         }
         Edit::UpdateHeaderFooter { old, pages, settings } => {
-            let date = cx.today;
-            pdfcraft_edit::update_header_footer(doc, old, pages, settings, &pdfcraft_edit::Context { date })?;
+            let values = mark_context(doc, cx, settings);
+            pdfcraft_edit::update_header_footer(doc, old, pages, settings, &values)?;
         }
         Edit::AddWatermark { pages, settings, replace, file } => {
             let mut s = settings.clone();
