@@ -18710,6 +18710,12 @@ fn header_footer_takes_a_preset_file_and_the_file_name_and_bookmark_tokens() {
 
     std::fs::write(dir.join("other.json"), r#"{"format":"watermark","version":1}"#).unwrap();
     let refused = a.call("doc_header_footer", &json!({ "doc": doc, "preset": "other.json" }));
+    // Colour as three numbers, as a preset file writes it, and underline.
+    ok(&mut a, "doc_header_footer", json!({ "doc": doc, "header_right": "Lined", "color": [0.2, 0.4, 0.6], "underline": true }));
+    let listed = ok(&mut a, "doc_header_footers", json!({ "doc": doc }));
+    assert_eq!(listed["header_footers"].as_array().map(Vec::len), Some(2), "{listed}");
+    let bad = a.call("doc_header_footer", &json!({ "doc": doc, "header_right": "No", "color": [1.1, 0.0, 0.0] }));
+    assert!(matches!(bad, Err(ToolError::InvalidArgs(e)) if e.contains("three numbers")));
     assert!(matches!(refused, Err(ToolError::InvalidArgs(e)) if e.starts_with("preset:")));
 
     // A bookmark title the fonts can't draw is refused, and nothing is drawn.
