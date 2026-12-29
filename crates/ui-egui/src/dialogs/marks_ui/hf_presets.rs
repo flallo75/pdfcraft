@@ -108,8 +108,10 @@ impl HeaderFooterPresets {
             SAVE => self.ask_name(app, ctx, id),
             DELETE => {
                 if let Some((name, _)) = self.selected.take() {
-                    if let Err(e) = app.change_header_footer_presets(|f| f.delete(&name)) {
-                        app.notify_fmt("Couldn't delete the preset: {error}", &[("error", &e)]);
+                    // Said aloud too: the button that did it greys out under the focus.
+                    match app.change_header_footer_presets(|f| f.delete(&name)) {
+                        Ok(()) => app.notify_fmt("Preset {name} deleted", &[("name", &name)]),
+                        Err(e) => app.notify_fmt("Couldn't delete the preset: {error}", &[("error", &e)]),
                     }
                     fields.set(PRESET, FieldValue::Text(String::new()));
                     self.refresh(app);
@@ -134,6 +136,7 @@ impl HeaderFooterPresets {
                 fill(fields, &settings, units);
                 fields.set(PRESET, FieldValue::Text(name.to_owned()));
                 self.selected = Some((name.to_owned(), settings));
+                app.notify_fmt("Preset {name} saved", &[("name", name)]);
             }
             Err(e) => app.notify_fmt("Couldn't save the preset: {error}", &[("error", &e)]),
         }
@@ -221,6 +224,11 @@ impl PdfCraftApp {
             return Some(PresetFolder::new(Some(dir), HEADER_FOOTER_PRESET_KIND));
         }
         Some(PresetFolder::in_settings(Arc::new(store.clone()), HEADER_FOOTER_PRESET_KIND))
+    }
+
+    /// The names the Header & Footer dialog offers.
+    pub fn header_footer_preset_names(&self) -> Vec<String> {
+        self.header_footer_presets().map(|f| f.list()).unwrap_or_default()
     }
 
     fn load_header_footer_preset(&self, name: &str) -> Result<HeaderFooter, String> {

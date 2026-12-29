@@ -1181,3 +1181,74 @@ fn set_json(h: &mut Rig, dialog: &str, field: &str, value: serde_json::Value) {
     h.state_mut().dialogs.set_json_field(&ctx, dialog_id(dialog.to_string()), field, value).unwrap();
     h.steps(2);
 }
+
+#[test]
+fn a_saved_preset_is_there_after_a_restart_and_a_damaged_one_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let presets = dir.path().join("presets/header_footer");
+    {
+        let mut h = harness();
+        attach_settings(&mut h, dir.path());
+        open_header_footer(&mut h);
+        set_field(&mut h, MarkKind::HeaderFooter, "hf.text.0", json!("Kept"));
+        press(&mut h, "Save preset…");
+        set_json(&mut h, "marks.header_footer.preset_name", "name", json!("Client"));
+        h.query_all_by_label("OK").last().expect("the name dialog's OK").click();
+        h.steps(3);
+    }
+    // Not a preset at all, and one holding a size no dialog could have written.
+    std::fs::write(presets.join("Broken.json"), b"{ not json").unwrap();
+    std::fs::write(presets.join("Huge.json"), br#"{"format":"header_footer","version":1,"header_left":"x","font_size":1e9}"#).unwrap();
+
+    let mut h = harness();
+    attach_settings(&mut h, dir.path());
+    open_header_footer(&mut h);
+    assert_eq!(h.state().header_footer_preset_names(), ["Client", "Huge"], "a file that can't be read is not offered");
+    set_field(&mut h, MarkKind::HeaderFooter, "preset", json!("Client"));
+    h.steps(3);
+    assert_eq!(fields(&h, MarkKind::HeaderFooter).text("hf.text.0"), Some("Kept"));
+    set_field(&mut h, MarkKind::HeaderFooter, "preset", json!("Huge"));
+    h.steps(3);
+    let now = fields(&h, MarkKind::HeaderFooter);
+    assert_eq!((now.text("preset"), now.text("hf.text.0")), (Some(""), Some("Kept")), "refused, and the dialog is as it was");
+    assert!(presets.join("Broken.json").is_file(), "a file that can't be read is left where it is");
+}
+
+/// Tabs until the control named `label` has the focus.
+fn tab_to(h: &mut Rig, label: &str) {
+    for _ in 0..80 {
+        if h.query_all_by_label(label).any(|n| n.is_focused()) {
+            return;
+        }
+        h.key_press(egui::Key::Tab);
+        h.steps(1);
+    }
+    panic!("Tab never reaches {label}");
+}
+
+#[test]
+fn a_preset_is_saved_and_deleted_from_the_keyboard() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("presets/header_footer/Keys.json");
+    let mut h = harness();
+    attach_settings(&mut h, dir.path());
+    open_header_footer(&mut h);
+    set_field(&mut h, MarkKind::HeaderFooter, "hf.text.0", json!("Typed"));
+    tab_to(&mut h, "Save preset…");
+    h.key_press(egui::Key::Enter);
+    h.steps(3);
+    // The name box has the focus: type and confirm without touching the pointer.
+    h.event(egui::Event::Text("Keys".into()));
+    h.steps(2);
+    h.key_press(egui::Key::Enter);
+    h.steps(4);
+    assert!(file.is_file());
+    assert_eq!(fields(&h, MarkKind::HeaderFooter).text("preset"), Some("Keys"));
+    tab_to(&mut h, "Delete preset");
+    h.key_press(egui::Key::Space);
+    h.steps(3);
+    assert!(!file.exists());
+    h.key_press(egui::Key::Escape);
+    h.steps(3);
+    assert!(!is_open(&h), "Esc closes the dialog");
+}
